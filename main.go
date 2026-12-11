@@ -1,24 +1,44 @@
 package main
 
-// ============================================================
-// 【这是「没分层」的样子】—— 看它有多乱
-// 现在你的 WS 聊天室基本就是这样：所有东西堆在一个文件里
-// ============================================================
-
 import (
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+
 	"github.com/SenSei-xio/go-ws-chat/handler"
 	"github.com/SenSei-xio/go-ws-chat/repository"
+	"github.com/SenSei-xio/go-ws-chat/service"
 )
 
 func main() {
+	// 生产环境必须从环境变量读，写死在代码里等于把钥匙贴门上
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		secret = "dev-only-secret-change-me"
+		fmt.Println("[警告] 未设置 JWT_SECRET，使用开发默认值")
+	}
+
+	users := repository.NewUserStore()
 	表 := repository.NewConnTable()
+	stats := repository.NewStats()
 
-	h := handler.NewHandler(表)
+	auth := service.NewAuthService(users, secret)
+	authH := handler.NewAuthHandler(auth)
+	h := handler.NewHandler(表, stats)
 
-	http.HandleFunc("/ws", h.HandleConn)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/register", authH.Register)
+	mux.HandleFunc("/login", authH.Login)
+	mux.HandleFunc("/online", h.OnlineInfo)
+	mux.HandleFunc("/ws", authH.AuthMiddleware(h.HandleConn))
 
-	fmt.Println("=== 聊天室已启动 :19300 ===")
-	http.ListenAndServe("127.0.0.1:19300", nil)
+	fmt.Println("=== 聊天室 v1.5 已启动 :19300 ===")
+	fmt.Println("  POST /register  {\"username\":\"x\",\"password\":\"y\"}")
+	fmt.Println("  POST /login     {\"username\":\"x\",\"password\":\"y\"}")
+	fmt.Println("  GET  /online")
+	fmt.Println("  GET  /ws?token=<jwt>")
+	if err := http.ListenAndServe("127.0.0.1:19300", mux); err != nil {
+		log.Fatal(err)
+	}
 }
